@@ -1,0 +1,691 @@
+package com.kotofloat.app.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kotofloat.app.ai.AiTranslatorClient
+import com.kotofloat.app.data.AppSettings
+import com.kotofloat.app.data.ProviderPreset
+import com.kotofloat.app.data.ReplyTone
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen(
+    settings: AppSettings,
+    hasOverlayPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    isServiceRunning: Boolean,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onStartFloatingService: () -> Unit,
+    onStopFloatingService: () -> Unit,
+    onSaveApiConfig: (baseUrl: String, apiKey: String, model: String) -> Unit,
+    onSavePreferences: (intervalMs: Long, alpha: Float, tone: ReplyTone, showSlang: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val aiClient = remember { AiTranslatorClient() }
+
+    var baseUrl by remember { mutableStateOf(settings.baseUrl) }
+    var apiKey by remember { mutableStateOf(settings.apiKey) }
+    var model by remember { mutableStateOf(settings.model) }
+    var showApiKey by remember { mutableStateOf(false) }
+
+    var intervalMs by remember { mutableLongStateOf(settings.monitorIntervalMs) }
+    var overlayAlpha by remember { mutableFloatStateOf(settings.overlayAlpha) }
+    var defaultTone by remember { mutableStateOf(settings.defaultReplyTone) }
+    var showSlangTips by remember { mutableStateOf(settings.showSlangTips) }
+
+    var testingConnection by remember { mutableStateOf(false) }
+    var testMessage by remember { mutableStateOf<String?>(null) }
+    var testSuccess by remember { mutableStateOf(false) }
+
+    // Playground quick-test states
+    var demoModeZhToJp by remember { mutableStateOf(false) }
+    var demoInput by remember { mutableStateOf("それなw まじで草なんだけど") }
+    var demoLoading by remember { mutableStateOf(false) }
+    var demoResult by remember { mutableStateOf<String?>(null) }
+    var demoCopyText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(settings) {
+        if (baseUrl != settings.baseUrl) baseUrl = settings.baseUrl
+        if (apiKey != settings.apiKey) apiKey = settings.apiKey
+        if (model != settings.model) model = settings.model
+        intervalMs = settings.monitorIntervalMs
+        overlayAlpha = settings.overlayAlpha
+        defaultTone = settings.defaultReplyTone
+        showSlangTips = settings.showSlangTips
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF4F46E5), Color(0xFF7C3AED))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "言",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "KotoFloat",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                            Text(
+                                text = "AI 日语悬浮实时翻译器 · 开源免费",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Hero launch card
+            HeroLaunchCard(
+                isRunning = isServiceRunning,
+                canStart = hasOverlayPermission && baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank(),
+                onStart = {
+                    onSaveApiConfig(baseUrl, apiKey, model)
+                    onStartFloatingService()
+                },
+                onStop = onStopFloatingService
+            )
+
+            // Step 1: Permissions
+            SectionCard(title = "1. 系统权限检查") {
+                PermissionRow(
+                    title = "悬浮窗权限（在其他 App 上显示翻译）",
+                    granted = hasOverlayPermission,
+                    actionLabel = "去开启",
+                    onAction = onRequestOverlayPermission
+                )
+                Spacer(Modifier.height(8.dp))
+                PermissionRow(
+                    title = "通知权限（保持后台服务不被系统杀掉）",
+                    granted = hasNotificationPermission,
+                    actionLabel = "去开启",
+                    onAction = onRequestNotificationPermission
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "注：点击上方「启动悬浮翻译器」时，系统会弹出屏幕捕获确认框，仅用于本地离线 OCR 识别，不会录制保存你的屏幕。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Step 2: AI Provider Config
+            SectionCard(title = "2. AI 翻译模型配置（自带 Key）") {
+                Text(
+                    text = "快捷预设（支持所有 OpenAI 兼容接口）：",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ProviderPreset.entries.forEach { preset ->
+                        val selected = baseUrl.trim().equals(preset.baseUrl, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                baseUrl = preset.baseUrl
+                                model = preset.defaultModel
+                                testMessage = null
+                            },
+                            label = { Text(preset.displayName, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("API Base URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("API Key") },
+                    singleLine = true,
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "显示或隐藏密钥"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text("模型名称 (Model)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onSaveApiConfig(baseUrl, apiKey, model)
+                            Toast.makeText(context, "API 配置已保存", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("保存配置")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onSaveApiConfig(baseUrl, apiKey, model)
+                            testingConnection = true
+                            testMessage = null
+                            scope.launch {
+                                val res = aiClient.testConnection(
+                                    settings.copy(
+                                        baseUrl = baseUrl.trim(),
+                                        apiKey = apiKey.trim(),
+                                        model = model.trim()
+                                    )
+                                )
+                                testingConnection = false
+                                res.onSuccess { msg ->
+                                    testSuccess = true
+                                    testMessage = msg
+                                }.onFailure { err ->
+                                    testSuccess = false
+                                    testMessage = err.message ?: "连接失败"
+                                }
+                            }
+                        },
+                        enabled = !testingConnection,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (testingConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("测试连接")
+                    }
+                }
+
+                testMessage?.let { msg ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (testSuccess) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            // Step 3: Preferences
+            SectionCard(title = "3. 实时监控与回复偏好") {
+                Text(
+                    text = "实时监控刷新间隔：${String.format("%.1f", intervalMs / 1000f)} 秒（仅文字变化时才调 AI）",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Slider(
+                    value = intervalMs.toFloat(),
+                    onValueChange = { intervalMs = (it / 200f).roundToInt() * 200L },
+                    onValueChangeFinished = {
+                        onSavePreferences(intervalMs, overlayAlpha, defaultTone, showSlangTips)
+                    },
+                    valueRange = 1000f..4000f
+                )
+
+                Text(
+                    text = "悬浮字幕卡片不透明度：${(overlayAlpha * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Slider(
+                    value = overlayAlpha,
+                    onValueChange = { overlayAlpha = it },
+                    onValueChangeFinished = {
+                        onSavePreferences(intervalMs, overlayAlpha, defaultTone, showSlangTips)
+                    },
+                    valueRange = 0.50f..1.0f
+                )
+
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "默认「中译日回复」语气：",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 6.dp)
+                ) {
+                    ReplyTone.entries.forEach { tone ->
+                        FilterChip(
+                            selected = defaultTone == tone,
+                            onClick = {
+                                defaultTone = tone
+                                onSavePreferences(intervalMs, overlayAlpha, defaultTone, showSlangTips)
+                            },
+                            label = { Text(tone.label, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("解释日语网络梗 & 语气", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "遇到 草 / りょ / それな 等缩写时附带简短说明",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = showSlangTips,
+                        onCheckedChange = {
+                            showSlangTips = it
+                            onSavePreferences(intervalMs, overlayAlpha, defaultTone, showSlangTips)
+                        }
+                    )
+                }
+            }
+
+            // Step 4: Built-in Playground
+            SectionCard(title = "4. 内置体验实验室（免切屏试效果）") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !demoModeZhToJp,
+                        onClick = {
+                            demoModeZhToJp = false
+                            demoInput = "それなw まじで草なんだけど"
+                            demoResult = null
+                            demoCopyText = null
+                        },
+                        label = { Text("日 → 中（含梗解析）") }
+                    )
+                    FilterChip(
+                        selected = demoModeZhToJp,
+                        onClick = {
+                            demoModeZhToJp = true
+                            demoInput = "哈哈笑死我了，你晚上一般几点打游戏？"
+                            demoResult = null
+                            demoCopyText = null
+                        },
+                        label = { Text("中 → 地道日语回复") }
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = demoInput,
+                    onValueChange = { demoInput = it },
+                    label = { Text(if (demoModeZhToJp) "输入想回复的中文" else "输入测试日语") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+                Spacer(Modifier.height(8.dp))
+
+                Button(
+                    onClick = {
+                        onSaveApiConfig(baseUrl, apiKey, model)
+                        val activeSettings = settings.copy(
+                            baseUrl = baseUrl.trim(),
+                            apiKey = apiKey.trim(),
+                            model = model.trim(),
+                            showSlangTips = showSlangTips,
+                            defaultReplyTone = defaultTone
+                        )
+                        demoLoading = true
+                        demoResult = null
+                        demoCopyText = null
+                        scope.launch {
+                            if (!demoModeZhToJp) {
+                                aiClient.translateJapaneseChat(activeSettings, demoInput)
+                                    .onSuccess { entry ->
+                                        demoCopyText = entry.translatedChinese
+                                        demoResult = buildString {
+                                            appendLine(entry.translatedChinese)
+                                            if (entry.toneNote.isNotBlank()) appendLine("语气：${entry.toneNote}")
+                                            if (entry.slangNote.isNotBlank()) append("梗解析：${entry.slangNote}")
+                                        }.trim()
+                                    }
+                                    .onFailure { demoResult = "错误：${it.message}" }
+                            } else {
+                                aiClient.generateJapaneseReply(activeSettings, demoInput, defaultTone)
+                                    .onSuccess { reply ->
+                                        demoCopyText = reply.japanese
+                                        demoResult = buildString {
+                                            appendLine(reply.japanese)
+                                            if (reply.readingHint.isNotBlank()) appendLine("读音：${reply.readingHint}")
+                                            if (reply.nuanceNote.isNotBlank()) append("感觉：${reply.nuanceNote}")
+                                        }.trim()
+                                    }
+                                    .onFailure { demoResult = "错误：${it.message}" }
+                            }
+                            demoLoading = false
+                        }
+                    },
+                    enabled = !demoLoading && demoInput.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (demoLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    } else {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (demoModeZhToJp) "生成地道日语（${defaultTone.label}）" else "测试 AI 日语翻译")
+                }
+
+                demoResult?.let { resultText ->
+                    Spacer(Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Text(
+                                text = resultText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            demoCopyText?.let { copyStr ->
+                                IconButton(onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("KotoFloat", copyStr))
+                                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                                }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "复制")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun HeroLaunchCard(
+    isRunning: Boolean,
+    canStart: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit
+) {
+    val gradient = Brush.linearGradient(
+        if (isRunning) listOf(Color(0xFF065F46), Color(0xFF0F766E))
+        else listOf(Color(0xFF312E81), Color(0xFF4F46E5))
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(gradient)
+            .padding(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isRunning) "悬浮翻译器运行中" else "准备就绪",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.2f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isRunning) "LIVE" else "OFF",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            Text(
+                text = if (isRunning) {
+                    "现在切到 GRAVITY、LINE 或日服手游，点击悬浮球即可实时翻译日语并生成地道回复。"
+                } else {
+                    "非侵入式悬浮辅助：不修改任何第三方 App，纯本地离线 OCR + 自定义 AI 模型。"
+                },
+                color = Color.White.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            Button(
+                onClick = if (isRunning) onStop else onStart,
+                enabled = isRunning || canStart,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = if (isRunning) Color(0xFF065F46) else Color(0xFF312E81),
+                    disabledContainerColor = Color.White.copy(alpha = 0.4f),
+                    disabledContentColor = Color.White.copy(alpha = 0.8f)
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = null
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (isRunning) "停止悬浮翻译器" else if (canStart) "启动悬浮翻译器" else "请先开启悬浮窗权限并填写 API Key",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(10.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    title: String,
+    granted: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
+                contentDescription = null,
+                tint = if (granted) Color(0xFF10B981) else Color(0xFFF59E0B),
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(text = title, style = MaterialTheme.typography.bodySmall)
+        }
+        if (!granted) {
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = onAction) {
+                Text(actionLabel, fontSize = 12.sp)
+            }
+        } else {
+            Text(
+                text = "已开启",
+                color = Color(0xFF10B981),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}

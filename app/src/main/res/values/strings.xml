@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">KotoFloat</string>
+    <string name="notification_channel_name">悬浮翻译服务</string>
+    <string name="notification_channel_desc">保持屏幕识别与悬浮窗翻译正常运行</string>
+    <string name="notification_title">KotoFloat 悬浮翻译运行中</string>
+    <string name="notification_text">点击返回应用设置，或通过屏幕悬浮球进行操作</string>
+</resources>

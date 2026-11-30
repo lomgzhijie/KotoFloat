@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Floating chat bubble -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,32 L78,32 C82.4,32 86,35.6 86,40 L86,64 C86,68.4 82.4,72 78,72 L52,72 L38,82 L38,72 L30,72 C25.6,72 22,68.4 22,64 L22,40 C22,35.6 25.6,32 30,32 Z" />
+    <!-- Minimal stylized translation bars + sparkle -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M34,44 L62,44 L62,49 L34,49 Z" />
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M34,54 L54,54 L54,59 L34,59 Z" />
+    <path
+        android:fillColor="#EC4899"
+        android:pathData="M71,41 L73,47 L79,49 L73,51 L71,57 L69,51 L63,49 L69,47 Z" />
+</vector>
