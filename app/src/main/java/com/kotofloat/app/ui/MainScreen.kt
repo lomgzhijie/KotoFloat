@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,9 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,11 +30,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -38,6 +45,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +55,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -108,6 +117,12 @@ fun MainScreen(
     var testMessage by remember { mutableStateOf<String?>(null) }
     var testSuccess by remember { mutableStateOf(false) }
 
+    // Model discovery dialog states
+    var fetchingModels by remember { mutableStateOf(false) }
+    var availableModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showModelPickerDialog by remember { mutableStateOf(false) }
+    var modelSearchQuery by remember { mutableStateOf("") }
+
     // Playground quick-test states
     var demoModeZhToJp by remember { mutableStateOf(false) }
     var demoInput by remember { mutableStateOf("それなw まじで草なんだけど") }
@@ -115,14 +130,101 @@ fun MainScreen(
     var demoResult by remember { mutableStateOf<String?>(null) }
     var demoCopyText by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(settings) {
-        if (baseUrl != settings.baseUrl) baseUrl = settings.baseUrl
-        if (apiKey != settings.apiKey) apiKey = settings.apiKey
-        if (model != settings.model) model = settings.model
+    LaunchedEffect(settings.baseUrl, settings.apiKey, settings.model) {
+        baseUrl = settings.baseUrl
+        apiKey = settings.apiKey
+        model = settings.model
+    }
+
+    LaunchedEffect(
+        settings.monitorIntervalMs,
+        settings.overlayAlpha,
+        settings.defaultReplyTone,
+        settings.showSlangTips
+    ) {
         intervalMs = settings.monitorIntervalMs
         overlayAlpha = settings.overlayAlpha
         defaultTone = settings.defaultReplyTone
         showSlangTips = settings.showSlangTips
+    }
+
+    if (showModelPickerDialog) {
+        val filtered = remember(availableModels, modelSearchQuery) {
+            val q = modelSearchQuery.trim().lowercase()
+            if (q.isEmpty()) availableModels
+            else availableModels.filter { it.lowercase().contains(q) }
+        }
+        AlertDialog(
+            onDismissRequest = { showModelPickerDialog = false },
+            title = { Text("选择可用模型 (${availableModels.size})", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = modelSearchQuery,
+                        onValueChange = { modelSearchQuery = it },
+                        placeholder = { Text("搜索模型，如 deepseek / qwen / flash", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (filtered.isEmpty()) {
+                        Text(
+                            text = "没有匹配的模型名称",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                        ) {
+                            items(filtered) { itemModel ->
+                                val isCurrent = itemModel == model.trim()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            model = itemModel
+                                            onSaveApiConfig(baseUrl, apiKey, itemModel)
+                                            testMessage = null
+                                            showModelPickerDialog = false
+                                            Toast.makeText(context, "已选择模型：$itemModel", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = itemModel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isCurrent) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModelPickerDialog = false }) {
+                    Text("关闭")
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -265,13 +367,47 @@ fun MainScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = model,
-                    onValueChange = { model = it },
-                    label = { Text("模型名称 (Model)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = model,
+                        onValueChange = { model = it },
+                        label = { Text("模型名称 (Model)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            fetchingModels = true
+                            testMessage = null
+                            scope.launch {
+                                val res = aiClient.fetchAvailableModels(baseUrl, apiKey)
+                                fetchingModels = false
+                                res.onSuccess { list ->
+                                    availableModels = list
+                                    modelSearchQuery = ""
+                                    showModelPickerDialog = true
+                                }.onFailure { err ->
+                                    testSuccess = false
+                                    testMessage = err.message ?: "获取模型列表失败"
+                                }
+                            }
+                        },
+                        enabled = !fetchingModels && baseUrl.isNotBlank(),
+                        modifier = Modifier.height(54.dp)
+                    ) {
+                        if (fetchingModels) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("拉取列表", fontSize = 12.sp)
+                        }
+                    }
+                }
 
                 Spacer(Modifier.height(12.dp))
                 Row(

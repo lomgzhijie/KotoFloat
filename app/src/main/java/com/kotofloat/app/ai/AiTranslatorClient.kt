@@ -36,6 +36,74 @@ class AiTranslatorClient {
             .map { "连接成功！模型响应：${it.trim().take(30)}" }
     }
 
+    suspend fun fetchAvailableModels(
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        val cleanedBase = baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
+        if (cleanedBase.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("请先填写 API Base URL"))
+        }
+        val modelsUrl = if (cleanedBase.endsWith("/models")) cleanedBase else "$cleanedBase/models"
+
+        val requestBuilder = Request.Builder()
+            .url(modelsUrl)
+            .get()
+        if (apiKey.isNotBlank()) {
+            requestBuilder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
+        }
+
+        try {
+            client.newCall(requestBuilder.build()).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val errDetail = extractApiError(body).ifBlank { "HTTP ${response.code}" }
+                    return@withContext Result.failure(IOException("获取模型列表失败 ($errDetail)"))
+                }
+                val models = parseModelIds(body)
+                if (models.isEmpty()) {
+                    Result.failure(IOException("接口未返回可用模型列表，请查看控制台示例代码中的 model 名称"))
+                } else {
+                    Result.success(models)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun parseModelIds(raw: String): List<String> {
+        val ids = linkedSetOf<String>()
+        try {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("[")) {
+                extractIdsFromArray(JSONArray(trimmed), ids)
+            } else {
+                val root = JSONObject(trimmed)
+                root.optJSONArray("data")?.let { extractIdsFromArray(it, ids) }
+                root.optJSONArray("models")?.let { extractIdsFromArray(it, ids) }
+            }
+        } catch (_: Exception) {
+            // Fall through and return whatever was collected
+        }
+        return ids.sorted()
+    }
+
+    private fun extractIdsFromArray(arr: JSONArray, out: MutableSet<String>) {
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i)
+            when (item) {
+                is String -> if (item.isNotBlank()) out.add(item.trim())
+                is JSONObject -> {
+                    val id = item.optString("id").ifBlank {
+                        item.optString("name").ifBlank { item.optString("model") }
+                    }.trim()
+                    if (id.isNotBlank()) out.add(id)
+                }
+            }
+        }
+    }
+
     suspend fun translateJapaneseChat(
         settings: AppSettings,
         japaneseText: String,

@@ -12,6 +12,12 @@ enum class ProviderPreset(
         defaultModel = "deepseek-chat",
         hint = "性价比极高，中日口语翻译非常自然"
     ),
+    DASHSCOPE(
+        displayName = "阿里云百炼",
+        baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        defaultModel = "qwen-plus",
+        hint = "国内高速稳定，支持通义千问与托管 DeepSeek"
+    ),
     GEMINI(
         displayName = "Gemini (OpenAI 兼容)",
         baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
