@@ -18,6 +18,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class SettingsRepository(private val context: Context) {
 
     private object Keys {
+        val ENGINE_MODE = stringPreferencesKey("engine_mode")
         val BASE_URL = stringPreferencesKey("base_url")
         val API_KEY = stringPreferencesKey("api_key")
         val MODEL = stringPreferencesKey("model")
@@ -38,10 +39,19 @@ class SettingsRepository(private val context: Context) {
             right = prefs[Keys.REGION_RIGHT] ?: 0.97f,
             bottom = prefs[Keys.REGION_BOTTOM] ?: 0.76f
         )
+        val savedKey = prefs[Keys.API_KEY] ?: ""
+        val defaultMode = if (savedKey.isNotBlank()) {
+            TranslationEngineMode.AI_ENHANCED
+        } else {
+            TranslationEngineMode.OFFLINE_FREE
+        }
+        val mode = prefs[Keys.ENGINE_MODE]?.let { TranslationEngineMode.fromKey(it) } ?: defaultMode
+
         AppSettings(
-            baseUrl = prefs[Keys.BASE_URL] ?: ProviderPreset.DEEPSEEK.baseUrl,
-            apiKey = prefs[Keys.API_KEY] ?: "",
-            model = prefs[Keys.MODEL] ?: ProviderPreset.DEEPSEEK.defaultModel,
+            engineMode = mode,
+            baseUrl = prefs[Keys.BASE_URL] ?: ProviderPreset.ZHIPU_FREE.baseUrl,
+            apiKey = savedKey,
+            model = prefs[Keys.MODEL] ?: ProviderPreset.ZHIPU_FREE.defaultModel,
             monitorIntervalMs = prefs[Keys.MONITOR_INTERVAL_MS] ?: 1800L,
             overlayAlpha = prefs[Keys.OVERLAY_ALPHA] ?: 0.92f,
             defaultReplyTone = ReplyTone.fromKey(prefs[Keys.REPLY_TONE]),
@@ -51,6 +61,12 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun getSettings(): AppSettings = settingsFlow.first()
+
+    suspend fun saveEngineMode(mode: TranslationEngineMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ENGINE_MODE] = mode.key
+        }
+    }
 
     suspend fun saveApiConfig(baseUrl: String, apiKey: String, model: String) {
         context.dataStore.edit { prefs ->

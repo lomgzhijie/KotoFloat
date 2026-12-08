@@ -17,8 +17,10 @@ import com.kotofloat.app.KotoFloatApp
 import com.kotofloat.app.MainActivity
 import com.kotofloat.app.R
 import com.kotofloat.app.ai.AiTranslatorClient
+import com.kotofloat.app.ai.OfflineTranslatorEngine
 import com.kotofloat.app.capture.ScreenCaptureManager
 import com.kotofloat.app.data.AppSettings
+import com.kotofloat.app.data.TranslationEngineMode
 import com.kotofloat.app.data.TranslationEntry
 import com.kotofloat.app.ocr.JapaneseOcrEngine
 import com.kotofloat.app.ocr.TextChangeDetector
@@ -51,6 +53,7 @@ class FloatingTranslatorService : Service() {
     private lateinit var captureManager: ScreenCaptureManager
     private lateinit var ocrEngine: JapaneseOcrEngine
     private lateinit var aiClient: AiTranslatorClient
+    private lateinit var offlineEngine: OfflineTranslatorEngine
     private lateinit var overlayController: OverlayBubbleController
 
     private var regionSelector: RegionSelectorOverlay? = null
@@ -68,6 +71,7 @@ class FloatingTranslatorService : Service() {
         captureManager = ScreenCaptureManager(this)
         ocrEngine = JapaneseOcrEngine()
         aiClient = AiTranslatorClient()
+        offlineEngine = OfflineTranslatorEngine()
 
         overlayController = OverlayBubbleController(
             context = this,
@@ -91,6 +95,9 @@ class FloatingTranslatorService : Service() {
             repo.settingsFlow.collect { settings ->
                 currentSettings = settings
                 overlayController.setPanelAlpha(settings.overlayAlpha)
+                overlayController.setEngineBadge(
+                    if (settings.engineMode == TranslationEngineMode.OFFLINE_FREE) "离线免费" else "AI"
+                )
             }
         }
     }
@@ -164,8 +171,8 @@ class FloatingTranslatorService : Service() {
             stopAutoMonitor()
             return
         }
-        if (!currentSettings.isApiConfigured) {
-            Toast.makeText(this, "请先回 KotoFloat 首页填写 AI API Key", Toast.LENGTH_LONG).show()
+        if (!currentSettings.isReadyToTranslate) {
+            Toast.makeText(this, "当前为 AI 模式，请回首页填写 API Key 或切换为「纯离线免费」", Toast.LENGTH_LONG).show()
             overlayController.updateStatus(OverlayBubbleController.BubbleStatus.ERROR, false)
             return
         }
@@ -208,11 +215,7 @@ class FloatingTranslatorService : Service() {
 
         isBusyTranslating = true
         overlayController.updateStatus(OverlayBubbleController.BubbleStatus.TRANSLATING, true)
-        val result = aiClient.translateJapaneseChat(
-            settings = currentSettings,
-            japaneseText = textToTranslate,
-            recentContext = history
-        )
+        val result = translateWithActiveEngine(textToTranslate)
         isBusyTranslating = false
 
         result.onSuccess { entry ->
@@ -232,8 +235,8 @@ class FloatingTranslatorService : Service() {
 
     private fun triggerSingleShotTranslate() {
         if (isBusyTranslating) return
-        if (!currentSettings.isApiConfigured) {
-            Toast.makeText(this, "请先回 KotoFloat 首页填写 AI API Key", Toast.LENGTH_LONG).show()
+        if (!currentSettings.isReadyToTranslate) {
+            Toast.makeText(this, "当前为 AI 模式，请回首页填写 API Key 或切换为「纯离线免费」", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -279,11 +282,7 @@ class FloatingTranslatorService : Service() {
             }
 
             lastCapturedOcrText = recognized
-            val result = aiClient.translateJapaneseChat(
-                settings = currentSettings,
-                japaneseText = recognized,
-                recentContext = history
-            )
+            val result = translateWithActiveEngine(recognized)
             isBusyTranslating = false
 
             result.onSuccess { entry ->
@@ -335,17 +334,36 @@ class FloatingTranslatorService : Service() {
             selectedTone = currentSettings.defaultReplyTone,
             lastReceivedJapanese = lastJp,
             onGenerate = { chineseText, tone ->
-                aiClient.generateJapaneseReply(
-                    settings = currentSettings,
-                    chineseInput = chineseText,
-                    tone = tone,
-                    lastReceivedJapanese = lastJp
-                )
+                if (currentSettings.engineMode == TranslationEngineMode.OFFLINE_FREE) {
+                    offlineEngine.translateChineseToJapanese(chineseText)
+                } else {
+                    aiClient.generateJapaneseReply(
+                        settings = currentSettings,
+                        chineseInput = chineseText,
+                        tone = tone,
+                        lastReceivedJapanese = lastJp
+                    )
+                }
             },
             onDismissed = {
                 replyDialog = null
             }
         ).also { it.show() }
+    }
+
+    private suspend fun translateWithActiveEngine(japaneseText: String): Result<TranslationEntry> {
+        return if (currentSettings.engineMode == TranslationEngineMode.OFFLINE_FREE) {
+            offlineEngine.translateJapaneseToChinese(
+                japaneseText = japaneseText,
+                showSlangTips = currentSettings.showSlangTips
+            )
+        } else {
+            aiClient.translateJapaneseChat(
+                settings = currentSettings,
+                japaneseText = japaneseText,
+                recentContext = history
+            )
+        }
     }
 
     private fun appendHistory(entry: TranslationEntry) {
@@ -403,6 +421,7 @@ class FloatingTranslatorService : Service() {
         overlayController.destroy()
         captureManager.stop()
         ocrEngine.close()
+        offlineEngine.close()
         serviceScope.cancel()
         KotoFloatApp.setServiceRunning(false)
         super.onDestroy()

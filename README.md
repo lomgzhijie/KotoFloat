@@ -20,7 +20,9 @@ Chatting with Japanese friends on **GRAVITY, LINE, Discord**, or playing untrans
 
 **KotoFloat** is a clean, non-invasive floating companion built for real conversations:
 
-- **Live Chat Region Monitoring (JP → ZH)**: Draw a box over the chat feed once. On-device **Google ML Kit Japanese OCR** silently watches for new Japanese messages and only calls your AI when text changes — saving battery & API tokens.
+- **Zero-Key Offline Free Mode (Out of the Box)**: Built-in **Google ML Kit on-device JP ↔ ZH translation** + common Japanese internet slang glossary — **0 API keys, $0 cost, works offline**.
+- **AI Enhanced Mode (Free Tiers & BYOK)**: One-tap presets for **Zhipu GLM-4-Flash (free tier)**, **Doubao / Volcengine Ark**, **SiliconFlow**, **DeepSeek**, **Alibaba DashScope**, **Gemini**, **OpenAI**, and **local Ollama** — complete with **one-tap `/models` discovery**.
+- **Live Chat Region Monitoring (JP → ZH)**: Draw a box over the chat feed once. On-device **Google ML Kit Japanese OCR** silently watches for new Japanese messages and only translates when text changes.
 - **Tone & Slang Awareness**: Not just literal translation — KotoFloat explains Japanese internet slang (`草`, `w`, `りょ`, `それな`) and nuance (polite keigo vs. casual friend talk).
 - **Natural Japanese Quick Reply (ZH → JP)**: Tap `💬 回复` right inside any app, type Chinese, pick a vibe (**Polite / Casual Friend / Cute**), and get a natural Japanese reply ready to paste.
 - **Non-Invasive & Privacy-First**: Never modifies third-party apps or touches game memory. Bring Your Own Key (**BYOK**) with any OpenAI-compatible API (**DeepSeek, Gemini, SiliconFlow, OpenAI, or local Ollama**).

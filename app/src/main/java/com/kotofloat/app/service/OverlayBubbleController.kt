@@ -52,6 +52,7 @@ class OverlayBubbleController(
 
     private var panelView: LinearLayout? = null
     private var panelParams: WindowManager.LayoutParams? = null
+    private var brandTitleView: TextView? = null
     private var statusBadgeView: TextView? = null
     private var monitorToggleBtn: TextView? = null
     private var entriesContainer: LinearLayout? = null
@@ -84,6 +85,10 @@ class OverlayBubbleController(
     fun setPanelAlpha(alpha: Float) {
         panelAlpha = alpha.coerceIn(0.45f, 1.0f)
         panelView?.alpha = panelAlpha
+    }
+
+    fun setEngineBadge(modeLabel: String) {
+        brandTitleView?.text = "⋮⋮ KotoFloat · $modeLabel"
     }
 
     fun setTemporarilyHiddenForCapture(hidden: Boolean) {
@@ -288,6 +293,7 @@ class OverlayBubbleController(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setTypeface(typeface, Typeface.BOLD)
         }
+        brandTitleView = brand
 
         val statusBadge = TextView(context).apply {
             text = "待机"

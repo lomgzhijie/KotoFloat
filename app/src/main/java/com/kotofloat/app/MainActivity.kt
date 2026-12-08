@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity() {
                         }
                         startService(stopIntent)
                     },
+                    onSaveEngineMode = { mode ->
+                        lifecycleScope.launch { repo.saveEngineMode(mode) }
+                    },
                     onSaveApiConfig = { url, key, model ->
                         lifecycleScope.launch { repo.saveApiConfig(url, key, model) }
                     },

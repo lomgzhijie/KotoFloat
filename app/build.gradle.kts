@@ -12,12 +12,16 @@ android {
         applicationId = "com.kotofloat.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+        ndk {
+            // Keep arm64-v8a (used by modern Android phones) to cut APK size by ~70%
+            abiFilters += listOf("arm64-v8a")
         }
     }
 
@@ -76,8 +80,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
-    // On-device offline Japanese OCR (Google ML Kit)
+    // On-device offline Japanese OCR & Offline JP<->ZH Translation (Google ML Kit)
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+    implementation("com.google.mlkit:translate:17.0.3")
 
     // HTTP client for OpenAI-compatible AI translation APIs
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

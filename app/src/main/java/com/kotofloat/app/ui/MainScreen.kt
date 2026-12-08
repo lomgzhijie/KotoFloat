@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -59,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -79,9 +81,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kotofloat.app.ai.AiTranslatorClient
+import com.kotofloat.app.ai.OfflineTranslatorEngine
 import com.kotofloat.app.data.AppSettings
 import com.kotofloat.app.data.ProviderPreset
 import com.kotofloat.app.data.ReplyTone
+import com.kotofloat.app.data.TranslationEngineMode
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -96,17 +100,28 @@ fun MainScreen(
     onRequestNotificationPermission: () -> Unit,
     onStartFloatingService: () -> Unit,
     onStopFloatingService: () -> Unit,
+    onSaveEngineMode: (TranslationEngineMode) -> Unit,
     onSaveApiConfig: (baseUrl: String, apiKey: String, model: String) -> Unit,
     onSavePreferences: (intervalMs: Long, alpha: Float, tone: ReplyTone, showSlang: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val aiClient = remember { AiTranslatorClient() }
+    val offlineEngine = remember { OfflineTranslatorEngine() }
 
+    DisposableEffect(offlineEngine) {
+        onDispose { offlineEngine.close() }
+    }
+
+    var engineMode by remember { mutableStateOf(settings.engineMode) }
     var baseUrl by remember { mutableStateOf(settings.baseUrl) }
     var apiKey by remember { mutableStateOf(settings.apiKey) }
     var model by remember { mutableStateOf(settings.model) }
     var showApiKey by remember { mutableStateOf(false) }
+
+    var offlineModelReady by remember { mutableStateOf<Boolean?>(null) }
+    var downloadingOfflineModel by remember { mutableStateOf(false) }
+    var offlineStatusMessage by remember { mutableStateOf<String?>(null) }
 
     var intervalMs by remember { mutableLongStateOf(settings.monitorIntervalMs) }
     var overlayAlpha by remember { mutableFloatStateOf(settings.overlayAlpha) }
@@ -129,6 +144,14 @@ fun MainScreen(
     var demoLoading by remember { mutableStateOf(false) }
     var demoResult by remember { mutableStateOf<String?>(null) }
     var demoCopyText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        offlineModelReady = offlineEngine.isOfflineModelDownloaded()
+    }
+
+    LaunchedEffect(settings.engineMode) {
+        engineMode = settings.engineMode
+    }
 
     LaunchedEffect(settings.baseUrl, settings.apiKey, settings.model) {
         baseUrl = settings.baseUrl
@@ -280,11 +303,20 @@ fun MainScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Hero launch card
+            val canStartNow = hasOverlayPermission && (
+                engineMode == TranslationEngineMode.OFFLINE_FREE ||
+                    (baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank())
+                )
             HeroLaunchCard(
                 isRunning = isServiceRunning,
-                canStart = hasOverlayPermission && baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank(),
+                canStart = canStartNow,
+                engineMode = engineMode,
+                hasOverlayPermission = hasOverlayPermission,
                 onStart = {
-                    onSaveApiConfig(baseUrl, apiKey, model)
+                    onSaveEngineMode(engineMode)
+                    if (engineMode == TranslationEngineMode.AI_ENHANCED) {
+                        onSaveApiConfig(baseUrl, apiKey, model)
+                    }
                     onStartFloatingService()
                 },
                 onStop = onStopFloatingService
@@ -313,157 +345,272 @@ fun MainScreen(
                 )
             }
 
-            // Step 2: AI Provider Config
-            SectionCard(title = "2. AI 翻译模型配置（自带 Key）") {
-                Text(
-                    text = "快捷预设（支持所有 OpenAI 兼容接口）：",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(6.dp))
+            // Step 2: Engine Mode & Provider Config
+            SectionCard(title = "2. 翻译引擎配置（免费离线 / 免费 AI 双模式）") {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ProviderPreset.entries.forEach { preset ->
-                        val selected = baseUrl.trim().equals(preset.baseUrl, ignoreCase = true)
+                    TranslationEngineMode.entries.forEach { mode ->
                         FilterChip(
-                            selected = selected,
+                            selected = engineMode == mode,
                             onClick = {
-                                baseUrl = preset.baseUrl
-                                model = preset.defaultModel
-                                testMessage = null
+                                engineMode = mode
+                                onSaveEngineMode(mode)
                             },
-                            label = { Text(preset.displayName, fontSize = 12.sp) }
+                            label = { Text(mode.title, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = engineMode.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    label = { Text("API Base URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text("API Key") },
-                    singleLine = true,
-                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showApiKey = !showApiKey }) {
-                            Icon(
-                                imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "显示或隐藏密钥"
+
+                if (engineMode == TranslationEngineMode.OFFLINE_FREE) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = when (offlineModelReady) {
+                                        true -> "✅ 离线日中双向词库已就绪（断网可用）"
+                                        false -> "尚未下载离线词库（约 30 MB，仅首次需下载）"
+                                        null -> "正在检测离线词库状态..."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (offlineModelReady == true) Color(0xFF10B981)
+                                    else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = "零费用、不用填任何 API Key，内置常见日语网络梗词典（草 / それな / りょ 等）。如需更自然的聊天口语与敬语润色，可随时切到右侧「AI 增强」使用智谱免费版或豆包免费额度。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    downloadingOfflineModel = true
+                                    offlineStatusMessage = "正在下载 Google ML Kit 离线日中词库（约 30 MB），请稍候..."
+                                    scope.launch {
+                                        val res = offlineEngine.ensureModelDownloaded()
+                                        downloadingOfflineModel = false
+                                        res.onSuccess {
+                                            offlineModelReady = true
+                                            offlineStatusMessage = "下载完成！现在可以 0 Key 离线实时翻译了。"
+                                        }.onFailure { err ->
+                                            offlineStatusMessage = err.message ?: "下载失败"
+                                        }
+                                    }
+                                },
+                                enabled = !downloadingOfflineModel,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (downloadingOfflineModel) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("正在下载离线词库...")
+                                } else {
+                                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (offlineModelReady == true) "重新校验离线词库" else "一键下载离线日中词库（免费）")
+                                }
+                            }
+                            offlineStatusMessage?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (offlineModelReady == true) Color(0xFF10B981)
+                                    else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "免费与常用快捷预设（支持所有 OpenAI 兼容接口）：",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ProviderPreset.entries.forEach { preset ->
+                            val selected = baseUrl.trim().equals(preset.baseUrl, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    baseUrl = preset.baseUrl
+                                    model = preset.defaultModel
+                                    testMessage = null
+                                },
+                                label = { Text(preset.displayName, fontSize = 12.sp) }
                             )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                    }
+
+                    val activePreset = ProviderPreset.entries.firstOrNull {
+                        baseUrl.trim().equals(it.baseUrl, ignoreCase = true)
+                    }
+                    activePreset?.let { preset ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "💡 ${preset.hint}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
-                        value = model,
-                        onValueChange = { model = it },
-                        label = { Text("模型名称 (Model)") },
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = { Text("API Base URL") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedButton(
-                        onClick = {
-                            fetchingModels = true
-                            testMessage = null
-                            scope.launch {
-                                val res = aiClient.fetchAvailableModels(baseUrl, apiKey)
-                                fetchingModels = false
-                                res.onSuccess { list ->
-                                    availableModels = list
-                                    modelSearchQuery = ""
-                                    showModelPickerDialog = true
-                                }.onFailure { err ->
-                                    testSuccess = false
-                                    testMessage = err.message ?: "获取模型列表失败"
-                                }
-                            }
-                        },
-                        enabled = !fetchingModels && baseUrl.isNotBlank(),
-                        modifier = Modifier.height(54.dp)
-                    ) {
-                        if (fetchingModels) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("拉取列表", fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            onSaveApiConfig(baseUrl, apiKey, model)
-                            Toast.makeText(context, "API 配置已保存", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("保存配置")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onSaveApiConfig(baseUrl, apiKey, model)
-                            testingConnection = true
-                            testMessage = null
-                            scope.launch {
-                                val res = aiClient.testConnection(
-                                    settings.copy(
-                                        baseUrl = baseUrl.trim(),
-                                        apiKey = apiKey.trim(),
-                                        model = model.trim()
-                                    )
-                                )
-                                testingConnection = false
-                                res.onSuccess { msg ->
-                                    testSuccess = true
-                                    testMessage = msg
-                                }.onFailure { err ->
-                                    testSuccess = false
-                                    testMessage = err.message ?: "连接失败"
-                                }
-                            }
-                        },
-                        enabled = !testingConnection,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (testingConnection) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text("测试连接")
-                    }
-                }
-
-                testMessage?.let { msg ->
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (testSuccess) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("API Key") },
+                        singleLine = true,
+                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                                Icon(
+                                    imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "显示或隐藏密钥"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = model,
+                            onValueChange = { model = it },
+                            label = { Text("模型名称 (Model)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                fetchingModels = true
+                                testMessage = null
+                                scope.launch {
+                                    val res = aiClient.fetchAvailableModels(baseUrl, apiKey)
+                                    fetchingModels = false
+                                    res.onSuccess { list ->
+                                        availableModels = list
+                                        modelSearchQuery = ""
+                                        showModelPickerDialog = true
+                                    }.onFailure { err ->
+                                        testSuccess = false
+                                        testMessage = err.message ?: "获取模型列表失败"
+                                    }
+                                }
+                            },
+                            enabled = !fetchingModels && baseUrl.isNotBlank(),
+                            modifier = Modifier.height(54.dp)
+                        ) {
+                            if (fetchingModels) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("拉取列表", fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onSaveApiConfig(baseUrl, apiKey, model)
+                                Toast.makeText(context, "API 配置已保存", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("保存配置")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onSaveApiConfig(baseUrl, apiKey, model)
+                                testingConnection = true
+                                testMessage = null
+                                scope.launch {
+                                    val res = aiClient.testConnection(
+                                        settings.copy(
+                                            baseUrl = baseUrl.trim(),
+                                            apiKey = apiKey.trim(),
+                                            model = model.trim()
+                                        )
+                                    )
+                                    testingConnection = false
+                                    res.onSuccess { msg ->
+                                        testSuccess = true
+                                        testMessage = msg
+                                    }.onFailure { err ->
+                                        testSuccess = false
+                                        testMessage = err.message ?: "连接失败"
+                                    }
+                                }
+                            },
+                            enabled = !testingConnection,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (testingConnection) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text("测试连接")
+                        }
+                    }
+
+                    testMessage?.let { msg ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (testSuccess) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
 
@@ -577,8 +724,11 @@ fun MainScreen(
 
                 Button(
                     onClick = {
-                        onSaveApiConfig(baseUrl, apiKey, model)
+                        if (engineMode == TranslationEngineMode.AI_ENHANCED) {
+                            onSaveApiConfig(baseUrl, apiKey, model)
+                        }
                         val activeSettings = settings.copy(
+                            engineMode = engineMode,
                             baseUrl = baseUrl.trim(),
                             apiKey = apiKey.trim(),
                             model = model.trim(),
@@ -590,27 +740,37 @@ fun MainScreen(
                         demoCopyText = null
                         scope.launch {
                             if (!demoModeZhToJp) {
-                                aiClient.translateJapaneseChat(activeSettings, demoInput)
-                                    .onSuccess { entry ->
-                                        demoCopyText = entry.translatedChinese
-                                        demoResult = buildString {
-                                            appendLine(entry.translatedChinese)
-                                            if (entry.toneNote.isNotBlank()) appendLine("语气：${entry.toneNote}")
-                                            if (entry.slangNote.isNotBlank()) append("梗解析：${entry.slangNote}")
-                                        }.trim()
+                                val res = if (engineMode == TranslationEngineMode.OFFLINE_FREE) {
+                                    offlineEngine.translateJapaneseToChinese(demoInput, showSlangTips).also {
+                                        if (it.isSuccess) offlineModelReady = true
                                     }
-                                    .onFailure { demoResult = "错误：${it.message}" }
+                                } else {
+                                    aiClient.translateJapaneseChat(activeSettings, demoInput)
+                                }
+                                res.onSuccess { entry ->
+                                    demoCopyText = entry.translatedChinese
+                                    demoResult = buildString {
+                                        appendLine(entry.translatedChinese)
+                                        if (entry.toneNote.isNotBlank()) appendLine("模式/语气：${entry.toneNote}")
+                                        if (entry.slangNote.isNotBlank()) append("梗解析：${entry.slangNote}")
+                                    }.trim()
+                                }.onFailure { demoResult = "错误：${it.message}" }
                             } else {
-                                aiClient.generateJapaneseReply(activeSettings, demoInput, defaultTone)
-                                    .onSuccess { reply ->
-                                        demoCopyText = reply.japanese
-                                        demoResult = buildString {
-                                            appendLine(reply.japanese)
-                                            if (reply.readingHint.isNotBlank()) appendLine("读音：${reply.readingHint}")
-                                            if (reply.nuanceNote.isNotBlank()) append("感觉：${reply.nuanceNote}")
-                                        }.trim()
+                                val res = if (engineMode == TranslationEngineMode.OFFLINE_FREE) {
+                                    offlineEngine.translateChineseToJapanese(demoInput).also {
+                                        if (it.isSuccess) offlineModelReady = true
                                     }
-                                    .onFailure { demoResult = "错误：${it.message}" }
+                                } else {
+                                    aiClient.generateJapaneseReply(activeSettings, demoInput, defaultTone)
+                                }
+                                res.onSuccess { reply ->
+                                    demoCopyText = reply.japanese
+                                    demoResult = buildString {
+                                        appendLine(reply.japanese)
+                                        if (reply.readingHint.isNotBlank()) appendLine("读音：${reply.readingHint}")
+                                        if (reply.nuanceNote.isNotBlank()) append("提示：${reply.nuanceNote}")
+                                    }.trim()
+                                }.onFailure { demoResult = "错误：${it.message}" }
                             }
                             demoLoading = false
                         }
@@ -629,7 +789,10 @@ fun MainScreen(
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text(if (demoModeZhToJp) "生成地道日语（${defaultTone.label}）" else "测试 AI 日语翻译")
+                    val modeTag = if (engineMode == TranslationEngineMode.OFFLINE_FREE) "离线免费" else "AI"
+                    Text(
+                        if (demoModeZhToJp) "测试中译日（$modeTag）" else "测试日译中（$modeTag）"
+                    )
                 }
 
                 demoResult?.let { resultText ->
@@ -673,6 +836,8 @@ fun MainScreen(
 private fun HeroLaunchCard(
     isRunning: Boolean,
     canStart: Boolean,
+    engineMode: TranslationEngineMode,
+    hasOverlayPermission: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit
 ) {
@@ -754,7 +919,16 @@ private fun HeroLaunchCard(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (isRunning) "停止悬浮翻译器" else if (canStart) "启动悬浮翻译器" else "请先开启悬浮窗权限并填写 API Key",
+                    text = when {
+                        isRunning -> "停止悬浮翻译器"
+                        canStart -> if (engineMode == TranslationEngineMode.OFFLINE_FREE) {
+                            "启动悬浮翻译器（离线免费）"
+                        } else {
+                            "启动悬浮翻译器（AI 增强）"
+                        }
+                        !hasOverlayPermission -> "请先开启悬浮窗权限"
+                        else -> "请填写 API Key 或切换为纯离线免费模式"
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
