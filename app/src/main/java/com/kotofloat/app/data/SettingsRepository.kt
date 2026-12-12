@@ -47,11 +47,15 @@ class SettingsRepository(private val context: Context) {
         }
         val mode = prefs[Keys.ENGINE_MODE]?.let { TranslationEngineMode.fromKey(it) } ?: defaultMode
 
+        val baseUrl = prefs[Keys.BASE_URL] ?: ProviderPreset.ZHIPU_FREE.baseUrl
+        val savedModel = prefs[Keys.MODEL] ?: ProviderPreset.ZHIPU_FREE.defaultModel
         AppSettings(
             engineMode = mode,
-            baseUrl = prefs[Keys.BASE_URL] ?: ProviderPreset.ZHIPU_FREE.baseUrl,
+            baseUrl = baseUrl,
             apiKey = savedKey,
-            model = prefs[Keys.MODEL] ?: ProviderPreset.ZHIPU_FREE.defaultModel,
+            model = if (baseUrl.trimEnd('/') == ProviderPreset.ZHIPU_FREE.baseUrl && savedModel == "glm-4-flash") {
+                ProviderPreset.ZHIPU_FREE.defaultModel
+            } else savedModel,
             monitorIntervalMs = prefs[Keys.MONITOR_INTERVAL_MS] ?: 1800L,
             overlayAlpha = prefs[Keys.OVERLAY_ALPHA] ?: 0.92f,
             defaultReplyTone = ReplyTone.fromKey(prefs[Keys.REPLY_TONE]),

@@ -75,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -129,7 +130,7 @@ fun MainScreen(
     var showSlangTips by remember { mutableStateOf(settings.showSlangTips) }
 
     var testingConnection by remember { mutableStateOf(false) }
-    var testMessage by remember { mutableStateOf<String?>(null) }
+    var testMessage by remember(baseUrl, apiKey, model) { mutableStateOf<String?>(null) }
     var testSuccess by remember { mutableStateOf(false) }
 
     // Model discovery dialog states
@@ -346,7 +347,7 @@ fun MainScreen(
             }
 
             // Step 2: Engine Mode & Provider Config
-            SectionCard(title = "2. 翻译引擎配置（免费离线 / 免费 AI 双模式）") {
+            SectionCard(title = "2. 选择翻译引擎") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -392,7 +393,7 @@ fun MainScreen(
                                 Text(
                                     text = when (offlineModelReady) {
                                         true -> "✅ 离线日中双向词库已就绪（断网可用）"
-                                        false -> "尚未下载离线词库（约 30 MB，仅首次需下载）"
+                                        false -> "离线语言包尚未就绪"
                                         null -> "正在检测离线词库状态..."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -402,26 +403,27 @@ fun MainScreen(
                                 )
                             }
                             Text(
-                                text = "零费用、不用填任何 API Key，内置常见日语网络梗词典（草 / それな / りょ 等）。如需更自然的聊天口语与敬语润色，可随时切到右侧「AI 增强」使用智谱免费版或豆包免费额度。",
+                                text = "每个语言包约 30 MB，建议使用 Wi-Fi。已下载的语言包会保留，重试时只下载缺少的部分。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Button(
                                 onClick = {
                                     downloadingOfflineModel = true
-                                    offlineStatusMessage = "正在下载 Google ML Kit 离线日中词库（约 30 MB），请稍候..."
+                                    offlineStatusMessage = null
                                     scope.launch {
-                                        val res = offlineEngine.ensureModelDownloaded()
+                                        val res = offlineEngine.ensureModelDownloaded { offlineStatusMessage = it }
                                         downloadingOfflineModel = false
                                         res.onSuccess {
                                             offlineModelReady = true
-                                            offlineStatusMessage = "下载完成！现在可以 0 Key 离线实时翻译了。"
+                                            offlineStatusMessage = "两个语言包均已就绪，可在下方试译。"
                                         }.onFailure { err ->
+                                            offlineModelReady = false
                                             offlineStatusMessage = err.message ?: "下载失败"
                                         }
                                     }
                                 },
-                                enabled = !downloadingOfflineModel,
+                                enabled = !downloadingOfflineModel && offlineModelReady != null,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 if (downloadingOfflineModel) {
@@ -431,26 +433,33 @@ fun MainScreen(
                                         color = MaterialTheme.colorScheme.onPrimary
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("正在下载离线词库...")
+                                    Text("正在准备语言包…")
                                 } else {
                                     Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (offlineModelReady == true) "重新校验离线词库" else "一键下载离线日中词库（免费）")
+                                    Text(when {
+                                        offlineModelReady == true -> "重新校验语言包"
+                                        offlineStatusMessage != null -> "重试下载"
+                                        else -> "下载日语和中文语言包"
+                                    })
                                 }
                             }
                             offlineStatusMessage?.let { msg ->
                                 Text(
                                     text = msg,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (offlineModelReady == true) Color(0xFF10B981)
-                                    else MaterialTheme.colorScheme.error
+                                    color = when {
+                                        downloadingOfflineModel -> MaterialTheme.colorScheme.primary
+                                        offlineModelReady == true -> Color(0xFF10B981)
+                                        else -> MaterialTheme.colorScheme.error
+                                    }
                                 )
                             }
                         }
                     }
                 } else {
                     Text(
-                        text = "免费与常用快捷预设（支持所有 OpenAI 兼容接口）：",
+                        text = "选择服务商（左右滑动查看更多）",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -462,10 +471,11 @@ fun MainScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ProviderPreset.entries.forEach { preset ->
-                            val selected = baseUrl.trim().equals(preset.baseUrl, ignoreCase = true)
+                            val selected = baseUrl.trim().trimEnd('/').equals(preset.baseUrl, ignoreCase = true)
                             FilterChip(
                                 selected = selected,
                                 onClick = {
+                                    if (!selected) apiKey = ""
                                     baseUrl = preset.baseUrl
                                     model = preset.defaultModel
                                     testMessage = null
@@ -476,7 +486,7 @@ fun MainScreen(
                     }
 
                     val activePreset = ProviderPreset.entries.firstOrNull {
-                        baseUrl.trim().equals(it.baseUrl, ignoreCase = true)
+                        baseUrl.trim().trimEnd('/').equals(it.baseUrl, ignoreCase = true)
                     }
                     activePreset?.let { preset ->
                         Spacer(Modifier.height(6.dp))
@@ -485,6 +495,28 @@ fun MainScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    }
+
+                    if (activePreset == ProviderPreset.ZHIPU_FREE) {
+                        val uriHandler = LocalUriHandler.current
+                        TextButton(onClick = {
+                            runCatching { uriHandler.openUri("https://bigmodel.cn/usercenter/proj-mgmt/apikeys") }
+                                .onFailure { Toast.makeText(context, "请用浏览器打开智谱开放平台", Toast.LENGTH_SHORT).show() }
+                        }) { Text("前往智谱获取 API Key ↗") }
+                        Text("选择免费模型", style = MaterialTheme.typography.labelMedium)
+                        Column {
+                            listOf(activePreset.defaultModel, "glm-4-flash-250414").forEach { id ->
+                                FilterChip(
+                                    selected = model.trim() == id,
+                                    onClick = { model = id },
+                                    label = { Text(id) },
+                                    leadingIcon = if (model.trim() == id) {
+                                        { Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp)) }
+                                    } else null,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -527,11 +559,17 @@ fun MainScreen(
                         )
                         OutlinedButton(
                             onClick = {
+                                val url = baseUrl
+                                val key = apiKey
                                 fetchingModels = true
                                 testMessage = null
                                 scope.launch {
-                                    val res = aiClient.fetchAvailableModels(baseUrl, apiKey)
-                                    fetchingModels = false
+                                    val res = try {
+                                        aiClient.fetchAvailableModels(url, key)
+                                    } finally {
+                                        fetchingModels = false
+                                    }
+                                    if (url != baseUrl || key != apiKey) return@launch
                                     res.onSuccess { list ->
                                         availableModels = list
                                         modelSearchQuery = ""
@@ -542,7 +580,8 @@ fun MainScreen(
                                     }
                                 }
                             },
-                            enabled = !fetchingModels && baseUrl.isNotBlank(),
+                            enabled = !fetchingModels && !testingConnection && baseUrl.isNotBlank() &&
+                                (activePreset != ProviderPreset.ZHIPU_FREE || apiKey.isNotBlank()),
                             modifier = Modifier.height(54.dp)
                         ) {
                             if (fetchingModels) {
@@ -571,19 +610,23 @@ fun MainScreen(
                         }
                         OutlinedButton(
                             onClick = {
-                                onSaveApiConfig(baseUrl, apiKey, model)
+                                val config = settings.copy(
+                                    baseUrl = baseUrl.trim(),
+                                    apiKey = apiKey.trim(),
+                                    model = model.trim()
+                                )
                                 testingConnection = true
                                 testMessage = null
                                 scope.launch {
-                                    val res = aiClient.testConnection(
-                                        settings.copy(
-                                            baseUrl = baseUrl.trim(),
-                                            apiKey = apiKey.trim(),
-                                            model = model.trim()
-                                        )
-                                    )
-                                    testingConnection = false
+                                    val res = try {
+                                        aiClient.testConnection(config)
+                                    } finally {
+                                        testingConnection = false
+                                    }
+                                    if (config.baseUrl != baseUrl.trim() || config.apiKey != apiKey.trim() ||
+                                        config.model != model.trim()) return@launch
                                     res.onSuccess { msg ->
+                                        onSaveApiConfig(config.baseUrl, config.apiKey, config.model)
                                         testSuccess = true
                                         testMessage = msg
                                     }.onFailure { err ->
@@ -592,7 +635,7 @@ fun MainScreen(
                                     }
                                 }
                             },
-                            enabled = !testingConnection,
+                            enabled = !testingConnection && !fetchingModels,
                             modifier = Modifier.weight(1f)
                         ) {
                             if (testingConnection) {

@@ -5,21 +5,24 @@ import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.kotofloat.app.data.ReplyResult
 import com.kotofloat.app.data.TranslationEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 /**
  * 100% free, zero-API-key on-device Japanese <-> Chinese translator powered by Google ML Kit.
- * Downloads the ~30MB language pack once and works completely offline afterwards.
+ * Downloads both language packs once and works completely offline afterwards.
  */
 class OfflineTranslatorEngine {
 
-    private val jpToZhTranslator: Translator by lazy {
+    private val jpToZhClient = lazy {
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(TranslateLanguage.JAPANESE)
             .setTargetLanguage(TranslateLanguage.CHINESE)
@@ -27,7 +30,7 @@ class OfflineTranslatorEngine {
         Translation.getClient(options)
     }
 
-    private val zhToJpTranslator: Translator by lazy {
+    private val zhToJpClient = lazy {
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(TranslateLanguage.CHINESE)
             .setTargetLanguage(TranslateLanguage.JAPANESE)
@@ -35,41 +38,40 @@ class OfflineTranslatorEngine {
         Translation.getClient(options)
     }
 
-    // Allow download over Wi-Fi or mobile data so users on 5G aren't stuck
+    private val downloadLock = Mutex()
+    private val languages = listOf(TranslateLanguage.JAPANESE to "日语", TranslateLanguage.CHINESE to "中文")
     private val downloadConditions = DownloadConditions.Builder().build()
 
-    suspend fun isOfflineModelDownloaded(): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val manager = RemoteModelManager.getInstance()
-            val jpModel = TranslateRemoteModel.Builder(TranslateLanguage.JAPANESE).build()
-            val zhModel = TranslateRemoteModel.Builder(TranslateLanguage.CHINESE).build()
-            manager.isModelDownloaded(jpModel).await() && manager.isModelDownloaded(zhModel).await()
-        }.getOrDefault(false)
-    }
+    private suspend fun installed(tag: String) = RemoteModelManager.getInstance()
+        .isModelDownloaded(TranslateRemoteModel.Builder(tag).build()).await()
 
-    suspend fun ensureModelDownloaded(): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun isOfflineModelDownloaded(): Boolean = withContext(Dispatchers.IO) {
         try {
-            jpToZhTranslator.downloadModelIfNeeded(downloadConditions).await()
-            zhToJpTranslator.downloadModelIfNeeded(downloadConditions).await()
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(
-                IllegalStateException(
-                    "离线语言包下载失败（首次下载需联网获取 Google ML Kit 词库，国内网络可能需要开启加速）：${e.message}"
-                )
-            )
+            withTimeoutOrNull(10_000) { languages.all { installed(it.first) } } ?: false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
     }
+
+    suspend fun ensureModelDownloaded(onProgress: (String) -> Unit = {}): Result<Unit> =
+        downloadLock.withLock {
+            prepareLanguagePacks(languages, onProgress, ::installed) { tag ->
+                RemoteModelManager.getInstance()
+                    .download(TranslateRemoteModel.Builder(tag).build(), downloadConditions).await()
+            }
+        }
 
     suspend fun translateJapaneseToChinese(
         japaneseText: String,
         showSlangTips: Boolean = true
     ): Result<TranslationEntry> = withContext(Dispatchers.IO) {
         try {
-            jpToZhTranslator.downloadModelIfNeeded(downloadConditions).await()
+            ensureModelDownloaded().getOrThrow()
             val lines = japaneseText.lines().map { it.trim() }.filter { it.isNotEmpty() }
             val translatedLines = lines.map { line ->
-                jpToZhTranslator.translate(line).await().trim()
+                jpToZhClient.value.translate(line).await().trim()
             }
             val combined = translatedLines.joinToString("\n").trim()
             val slangHint = if (showSlangTips) detectCommonJapaneseSlang(japaneseText) else ""
@@ -81,10 +83,12 @@ class OfflineTranslatorEngine {
                     slangNote = slangHint
                 )
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(
                 IllegalStateException(
-                    "离线翻译失败（首次使用需下载语言包）：${e.message}"
+                    "离线翻译失败：${e.message}"
                 )
             )
         }
@@ -93,8 +97,8 @@ class OfflineTranslatorEngine {
     suspend fun translateChineseToJapanese(chineseInput: String): Result<ReplyResult> =
         withContext(Dispatchers.IO) {
             try {
-                zhToJpTranslator.downloadModelIfNeeded(downloadConditions).await()
-                val translated = zhToJpTranslator.translate(chineseInput.trim()).await().trim()
+                ensureModelDownloaded().getOrThrow()
+                val translated = zhToJpClient.value.translate(chineseInput.trim()).await().trim()
                 Result.success(
                     ReplyResult(
                         japanese = translated,
@@ -102,6 +106,8 @@ class OfflineTranslatorEngine {
                         nuanceNote = "离线免费直译（切换到 AI 模式可按敬语/朋友/可爱风格润色）"
                     )
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(
                     IllegalStateException("离线中译日失败：${e.message}")
@@ -110,8 +116,8 @@ class OfflineTranslatorEngine {
         }
 
     fun close() {
-        runCatching { jpToZhTranslator.close() }
-        runCatching { zhToJpTranslator.close() }
+        if (jpToZhClient.isInitialized()) jpToZhClient.value.close()
+        if (zhToJpClient.isInitialized()) zhToJpClient.value.close()
     }
 
     private fun detectCommonJapaneseSlang(text: String): String {
@@ -141,4 +147,35 @@ class OfflineTranslatorEngine {
             Regex("[\\u3040-\\u30FF\\u4E00-\\u9FFF][wｗ]+") to "句尾「w」= 笑/哈哈"
         )
     }
+}
+
+internal suspend fun prepareLanguagePacks(
+    languages: List<Pair<String, String>>,
+    progress: (String) -> Unit,
+    installed: suspend (String) -> Boolean,
+    timeoutMs: Long = 180_000,
+    download: suspend (String) -> Unit
+): Result<Unit> {
+    for ((index, language) in languages.withIndex()) {
+        val (tag, name) = language
+        try {
+            progress("正在检查${name}语言包（${index + 1}/${languages.size}）")
+            val ready = withTimeoutOrNull(timeoutMs) {
+                if (!installed(tag)) {
+                    progress("正在下载${name}语言包（${index + 1}/${languages.size}）")
+                    download(tag)
+                    check(installed(tag)) { "下载后校验未通过" }
+                }
+                true
+            }
+            if (ready == null) error("等待超时，下载可能仍在后台进行")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Result.failure(IllegalStateException(
+                "${name}语言包未就绪（${e.message ?: e.javaClass.simpleName}）。请检查存储空间和网络能否访问 Google ML Kit，再点重试。", e
+            ))
+        }
+    }
+    return Result.success(Unit)
 }

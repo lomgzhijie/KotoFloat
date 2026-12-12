@@ -20,8 +20,8 @@ Chatting with Japanese friends on **GRAVITY, LINE, Discord**, or playing untrans
 
 **KotoFloat** is a clean, non-invasive floating companion built for real conversations:
 
-- **Zero-Key Offline Free Mode (Out of the Box)**: Built-in **Google ML Kit on-device JP ↔ ZH translation** + common Japanese internet slang glossary — **0 API keys, $0 cost, works offline**.
-- **AI Enhanced Mode (Free Tiers & BYOK)**: One-tap presets for **Zhipu GLM-4-Flash (free tier)**, **Doubao / Volcengine Ark**, **SiliconFlow**, **DeepSeek**, **Alibaba DashScope**, **Gemini**, **OpenAI**, and **local Ollama** — complete with **one-tap `/models` discovery**.
+- **Offline mode** uses Google ML Kit for on-device JP ↔ ZH translation and includes a Japanese slang glossary. Download both language packs once to translate offline without an API key.
+- **AI Enhanced Mode (BYOK)** offers presets for Zhipu, Doubao / Volcengine Ark, SiliconFlow, DeepSeek, Alibaba DashScope, Gemini, OpenAI, and local Ollama.
 - **Live Chat Region Monitoring (JP → ZH)**: Draw a box over the chat feed once. On-device **Google ML Kit Japanese OCR** silently watches for new Japanese messages and only translates when text changes.
 - **Tone & Slang Awareness**: Not just literal translation — KotoFloat explains Japanese internet slang (`草`, `w`, `りょ`, `それな`) and nuance (polite keigo vs. casual friend talk).
 - **Natural Japanese Quick Reply (ZH → JP)**: Tap `💬 回复` right inside any app, type Chinese, pick a vibe (**Polite / Casual Friend / Cute**), and get a natural Japanese reply ready to paste.
@@ -33,7 +33,9 @@ Chatting with Japanese friends on **GRAVITY, LINE, Discord**, or playing untrans
 
 1. Download the latest `.apk` from [Releases](../../releases) (or build locally — see below).
 2. Open **KotoFloat**, grant **Draw Over Other Apps** and **Notification** permissions.
-3. Choose an AI preset (**DeepSeek / Gemini / SiliconFlow / OpenAI / Custom**), paste your API Key, and tap **Test Connection**.
+3. Choose a translation engine.
+   - **Offline** is selected by default. Tap **下载日语和中文语言包** to get both packs. If interrupted, tap **重试下载** to download only missing packs.
+   - For **AI 增强**, select Zhipu and choose `glm-4.7-flash` or `glm-4-flash-250414` directly. Enter a [Zhipu API key](https://bigmodel.cn/usercenter/proj-mgmt/apikeys) and tap **测试连接**. Even free cloud models require a key. Check [provider pricing](https://docs.bigmodel.cn/cn/guide/start/pricing) for current rates.
 4. Tap **Start Floating Translator**, approve Android's screen capture prompt, and switch to **GRAVITY** or any Japanese app!
 5. Tap **框选 (Select Region)** to frame the chat feed, then tap **▶ 实时监控 (Live)** for automatic translation, or **💬 回复 (Reply)** to craft natural Japanese replies.
 

@@ -1,6 +1,7 @@
 package com.kotofloat.app.ai
 
 import com.kotofloat.app.data.AppSettings
+import com.kotofloat.app.data.ProviderPreset
 import com.kotofloat.app.data.ReplyResult
 import com.kotofloat.app.data.ReplyTone
 import com.kotofloat.app.data.TranslationEntry
@@ -13,52 +14,61 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
-class AiTranslatorClient {
-
-    private val client = OkHttpClient.Builder()
+class AiTranslatorClient(
+    private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
         .build()
+) {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun testConnection(settings: AppSettings): Result<String> = withContext(Dispatchers.IO) {
-        if (!settings.isApiConfigured) {
-            return@withContext Result.failure(IllegalStateException("请先填写完整的 API 地址、密钥和模型名称"))
+        if (settings.apiKey.isBlank()) {
+            return@withContext Result.failure(IllegalStateException(
+                "免费云端模型也需要 API Key。请填写所选平台的密钥，或切换到「纯离线 0 Key 免费」。"
+            ))
+        }
+        if (settings.baseUrl.isBlank() || settings.model.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("请填写 API 地址并选择模型"))
         }
         val messages = JSONArray().apply {
             put(JSONObject().put("role", "user").put("content", "Reply with OK only."))
         }
-        callChatCompletion(settings, messages, maxTokens = 16, temperature = 0.0)
-            .map { "连接成功！模型响应：${it.trim().take(30)}" }
+        callChatCompletion(settings, messages, maxTokens = 128, temperature = null)
+            .map { "连接成功！${settings.model} 已返回回复。" }
+    }
+
+    private fun apiBase(url: String) = url.trim().trimEnd('/')
+        .removeSuffix("/chat/completions").removeSuffix("/models")
+
+    private fun request(url: String, apiKey: String): Request.Builder {
+        val key = apiKey.trim().replace(Regex("^Bearer\\s+", RegexOption.IGNORE_CASE), "").trim()
+        require(key.all { it.code in 33..126 }) { "API Key 含空格、换行或非法字符，请重新复制。" }
+        return Request.Builder().url(url).apply {
+            if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+        }
     }
 
     suspend fun fetchAvailableModels(
         baseUrl: String,
         apiKey: String
     ): Result<List<String>> = withContext(Dispatchers.IO) {
-        val cleanedBase = baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
+        val cleanedBase = apiBase(baseUrl)
         if (cleanedBase.isBlank()) {
             return@withContext Result.failure(IllegalStateException("请先填写 API Base URL"))
         }
-        val modelsUrl = if (cleanedBase.endsWith("/models")) cleanedBase else "$cleanedBase/models"
-
-        val requestBuilder = Request.Builder()
-            .url(modelsUrl)
-            .get()
-        if (apiKey.isNotBlank()) {
-            requestBuilder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
-        }
-
         try {
+            val requestBuilder = request("$cleanedBase/models", apiKey)
             client.newCall(requestBuilder.build()).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val errDetail = extractApiError(body).ifBlank { "HTTP ${response.code}" }
-                    return@withContext Result.failure(IOException("获取模型列表失败 ($errDetail)"))
+                    return@withContext Result.failure(apiError(response.code, body, listing = true))
                 }
                 val models = parseModelIds(body)
                 if (models.isEmpty()) {
@@ -68,7 +78,7 @@ class AiTranslatorClient {
                 }
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(requestError(e))
         }
     }
 
@@ -195,59 +205,75 @@ class AiTranslatorClient {
         settings: AppSettings,
         messages: JSONArray,
         maxTokens: Int,
-        temperature: Double
+        temperature: Double?
     ): Result<String> {
-        val base = settings.baseUrl.trim().trimEnd('/')
-        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val base = apiBase(settings.baseUrl)
 
         val bodyJson = JSONObject().apply {
             put("model", settings.model.trim())
             put("messages", messages)
-            put("temperature", temperature)
+            if (temperature != null) put("temperature", temperature)
+            if (base == ProviderPreset.ZHIPU_FREE.baseUrl &&
+                settings.model.trim().equals("glm-4.7-flash", ignoreCase = true)
+            ) {
+                put("thinking", JSONObject().put("type", "disabled"))
+            }
             put("max_tokens", maxTokens)
             put("stream", false)
         }
 
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("Authorization", "Bearer ${settings.apiKey.trim()}")
-            .addHeader("Content-Type", "application/json")
-            .post(bodyJson.toString().toRequestBody(jsonMediaType))
-            .build()
-
         return try {
+            val request = request("$base/chat/completions", settings.apiKey)
+                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                .build()
             client.newCall(request).execute().use { response ->
                 val responseText = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val errDetail = extractApiError(responseText).ifBlank { "HTTP ${response.code}" }
-                    return Result.failure(IOException("API 请求失败 ($errDetail)"))
+                    return Result.failure(apiError(response.code, responseText))
                 }
                 val root = JSONObject(responseText)
-                val choices = root.optJSONArray("choices")
-                val content = choices?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content")
-                    .orEmpty()
+                if (!root.isNull("error")) return Result.failure(apiError(response.code, responseText))
+                val choice = root.optJSONArray("choices")?.optJSONObject(0)
+                val content = (choice?.optJSONObject("message")?.opt("content") as? String).orEmpty()
                 if (content.isBlank()) {
-                    Result.failure(IOException("模型返回内容为空"))
+                    val reason = when (choice?.optString("finish_reason")) {
+                        "length" -> "模型达到输出上限，未返回正文。请改用非推理模型。"
+                        "content_filter" -> "服务商过滤了本次回复。"
+                        else -> "未收到模型正文，请确认所选模型支持文本对话。"
+                    }
+                    Result.failure(IOException(reason))
                 } else {
                     Result.success(content.trim())
                 }
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(requestError(e))
         }
     }
 
-    private fun extractApiError(body: String): String {
-        return try {
-            val obj = JSONObject(body)
-            obj.optJSONObject("error")?.optString("message").orEmpty().ifBlank {
-                obj.optString("message").orEmpty()
-            }.take(120)
-        } catch (_: Exception) {
-            body.take(120)
+    private fun requestError(e: Exception): IOException = IOException(when (e) {
+        is UnknownHostException -> "无法解析服务商域名，请检查网络及 API 地址。"
+        is java.io.InterruptedIOException -> "请求超时，请检查网络或稍后重试。"
+        is IllegalArgumentException -> "请检查 API 地址（应以 https:// 或 http:// 开头）和密钥格式。"
+        is org.json.JSONException -> "服务商未返回有效 JSON，请检查 API 地址是否指向对话接口。"
+        else -> "无法连接服务商，请检查网络和 API 地址（${e.javaClass.simpleName}）。"
+    })
+
+    private fun apiError(status: Int, body: String, listing: Boolean = false): IOException {
+        val root = runCatching { JSONObject(body) }.getOrNull()
+        val error = root?.optJSONObject("error") ?: root
+        // Some gateways echo credentials in free-form error messages.
+        val code = error?.optString("code")?.takeIf { it.matches(Regex("[0-9]{3,8}")) }
+        val hint = when {
+            status == 401 -> "密钥无效或已过期，请确认 API Key 来自当前服务商。"
+            status == 402 || code == "1113" -> "可用额度不足，请检查模型和账户额度。"
+            status == 403 -> "没有访问权限，请检查账户认证和模型授权。"
+            status == 429 -> "请求受限，请检查额度或稍后重试。"
+            status >= 500 -> "服务暂时不可用，请稍后重试。"
+            listing -> "无法拉取列表，可直接选择预设或填写模型名称再测试。"
+            else -> "请检查接口地址、模型名称及该模型的对话权限。"
         }
+        return IOException("HTTP $status${code?.let { "（错误码 $it）" }.orEmpty()} $hint")
     }
 
     private fun stripCodeFences(raw: String): String {

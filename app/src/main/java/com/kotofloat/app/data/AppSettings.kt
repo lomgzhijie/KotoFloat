@@ -8,12 +8,12 @@ enum class TranslationEngineMode(
     OFFLINE_FREE(
         key = "offline",
         title = "纯离线 0 Key 免费",
-        subtitle = "不用填任何 API Key，首次下载约 30MB 词库后断网秒翻"
+        subtitle = "使用 Google ML Kit 在手机上翻译。首次联网下载日语和中文两个语言包，无需选模型或填写密钥。"
     ),
     AI_ENHANCED(
         key = "ai",
         title = "AI 增强（推荐）",
-        subtitle = "支持智谱免费 / 豆包免费额度 / DeepSeek 等，懂语气与网络梗"
+        subtitle = "先选服务商和模型，再填该平台的 API Key。免费云端模型也需要密钥，翻译时会向所选平台发送文字。"
     );
 
     companion object {
@@ -30,10 +30,10 @@ enum class ProviderPreset(
     val hint: String
 ) {
     ZHIPU_FREE(
-        displayName = "智谱 GLM (永久免费)",
+        displayName = "智谱 GLM（免费模型）",
         baseUrl = "https://open.bigmodel.cn/api/paas/v4",
-        defaultModel = "glm-4-flash",
-        hint = "官方长期免费、国内直连无需绑卡！在 bigmodel.cn 免费注册创建 API Key 即可使用。"
+        defaultModel = "glm-4.7-flash",
+        hint = "在智谱开放平台创建 API Key。可直接选择下方 Flash 模型，无需拉取列表。"
     ),
     DOUBAO_ARK(
         displayName = "豆包 (火山方舟)",
